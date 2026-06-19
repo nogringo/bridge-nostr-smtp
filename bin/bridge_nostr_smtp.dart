@@ -1,4 +1,6 @@
+import 'package:bridge_nostr_smtp/src/email_mime.dart';
 import 'package:dotenv/dotenv.dart';
+import 'package:enough_mail_plus/enough_mail.dart';
 import 'package:ndk/ndk.dart';
 import 'package:ndk/shared/nips/nip01/bip340.dart';
 
@@ -46,21 +48,29 @@ void main(List<String> arguments) async {
     filter: Filter(kinds: [1059], pTags: [pubkey]),
   );
 
-  // Only print gift wraps whose decrypted rumor is one of these kinds.
-  const wantedKinds = {1301, 322};
-
   sub.stream.listen((event) async {
     try {
       final result = await ndk.giftWrap.fromGiftWrapWithInfo(giftWrap: event);
       final rumor = result.rumor;
-      if (!wantedKinds.contains(rumor.kind)) return;
+      if (!emailKinds.contains(rumor.kind)) return;
 
-      print('\n=== Gift wrap received ===');
-      print('author:  ${result.seal.pubKey}');
-      print('kind:    ${rumor.kind}');
-      print('content: ${rumor.content}');
+      // The authenticated author is the seal pubkey, not rumor.pubKey.
+      final sender = result.seal.pubKey;
+      final mime = await loadMime(ndk, rumor, sender, pubkey);
+      final email = MimeMessage.parseFromText(mime);
+      final body =
+          email.decodeTextPlainPart() ??
+          email.decodeTextHtmlPart() ??
+          '(no text part)';
+
+      print('\n=== Email received ===');
+      print('author:  $sender');
+      print('from:    ${email.from?.join(', ') ?? '-'}');
+      print('to:      ${email.to?.join(', ') ?? '-'}');
+      print('subject: ${email.decodeSubject() ?? '-'}');
+      print('body:\n$body');
     } catch (e) {
-      print('Failed to decrypt: $e');
+      print('Failed to handle gift wrap: $e');
     }
   });
 }
