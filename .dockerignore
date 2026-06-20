@@ -1,0 +1,9 @@
+.dart_tool/
+.git/
+.github/
+.env
+*.db
+eml/
+bin/server
+Dockerfile
+docker-compose.yml

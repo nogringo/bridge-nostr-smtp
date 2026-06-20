@@ -1,0 +1,15 @@
+services:
+  bridge:
+    image: ghcr.io/nogringo/bridge-nostr-smtp:latest
+    restart: unless-stopped
+    # Reads NSEC, RELAYS, SMTP_*, DECISION_* ... from .env (see .env.example).
+    env_file: .env
+    # Persist the database and resolved .eml files in the named volume.
+    environment:
+      DB_PATH: /data/bridge.db
+      EML_DIR: /data/eml
+    volumes:
+      - bridge-data:/data
+
+volumes:
+  bridge-data:
