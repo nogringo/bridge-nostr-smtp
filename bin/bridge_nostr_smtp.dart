@@ -109,7 +109,8 @@ void main(List<String> arguments) async {
     // Drop gift wraps older than the freshness window. created_at is readable
     // without decrypting, so this is instant; no DSN since the email-id is only
     // available after unwrapping.
-    final cutoff = DateTime.now().millisecondsSinceEpoch ~/ 1000 - maxAge.inSeconds;
+    final cutoff =
+        DateTime.now().millisecondsSinceEpoch ~/ 1000 - maxAge.inSeconds;
     if (event.createdAt < cutoff) return;
 
     // Skip gift wraps already handled (relay redelivery or a previous run).
@@ -122,6 +123,14 @@ void main(List<String> arguments) async {
 
       // The authenticated author is the seal pubkey, not rumor.pubKey.
       final sender = result.seal.pubKey;
+
+      // Bridge-bound emails only: they must carry SMTP routing. A rumor
+      // without it is a regular nostr DM, not for the bridge, so skip it
+      // before any ACK, Blossom fetch, or policy call.
+      if (rumor.getFirstTag('mail-from') == null ||
+          rumor.getTags('rcpt-to').isEmpty) {
+        return;
+      }
 
       // ACK receipt before fetching the MIME (which may hit Blossom).
       final emailId = rumor.getFirstTag('email-id');

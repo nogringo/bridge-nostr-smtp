@@ -170,33 +170,51 @@ Future<void> deliverEmail({
     return;
   }
 
-  // Allowed: deliver over SMTP.
-  final mailFrom = rumor.getFirstTag('mail-from');
+  // Allowed: deliver over SMTP. The receipt gate guarantees the routing tags.
   final recipients = rumor.getTags('rcpt-to');
-  if (mailFrom == null || recipients.isEmpty) {
-    // Not a bridge-bound email (no SMTP routing): nothing to deliver.
-    await _drop(queue, eml, eventId);
-    print('Skipping non-bridge email $eventId (no mail-from/rcpt-to)');
-    return;
-  }
-
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   try {
     final info = await smtp.send(
       message: email,
-      from: MailAddress(null, mailFrom),
+      from: MailAddress(null, rumor.getFirstTag('mail-from')!),
       recipients: recipients.map((r) => MailAddress(null, r)).toList(),
     );
     await _drop(queue, eml, eventId);
-    await _notify(ndk, emailId, sender, 'delivered', 'Delivered: $info',
-        recipient: recipients.join(', '), attemptedAt: now);
+    await _notify(
+      ndk,
+      emailId,
+      sender,
+      'delivered',
+      'Delivered: $info',
+      recipient: recipients.join(', '),
+      attemptedAt: now,
+    );
   } on SmtpPermanentError catch (e) {
     await _drop(queue, eml, eventId);
-    await _notify(ndk, emailId, sender, 'failed', 'SMTP rejected: $e',
-        recipient: recipients.join(', '), attemptedAt: now);
+    await _notify(
+      ndk,
+      emailId,
+      sender,
+      'failed',
+      'SMTP rejected: $e',
+      recipient: recipients.join(', '),
+      attemptedAt: now,
+    );
   } catch (e) {
-    await _scheduleRetry(ndk, queue, eml, eventId, rumor, sender, emailId,
-        attempt, true, deliveryRetryDelays, 'SMTP delivery failed', e);
+    await _scheduleRetry(
+      ndk,
+      queue,
+      eml,
+      eventId,
+      rumor,
+      sender,
+      emailId,
+      attempt,
+      true,
+      deliveryRetryDelays,
+      'SMTP delivery failed',
+      e,
+    );
   }
 }
 
