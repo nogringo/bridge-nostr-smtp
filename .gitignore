@@ -7,3 +7,6 @@
 
 # Local dedup database
 *.db
+
+# Resolved .eml files
+/eml/

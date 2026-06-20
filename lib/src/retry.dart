@@ -9,5 +9,16 @@ const retryDelays = [
   Duration(hours: 16),
 ];
 
+/// Backoff schedule for phase B: the email is resolved locally (.eml on disk)
+/// but the policy check (and, later, SMTP delivery) failed temporarily, so we
+/// retry the decision/send without re-fetching from Blossom.
+const deliveryRetryDelays = [
+  Duration(seconds: 30),
+  Duration(minutes: 2),
+  Duration(minutes: 10),
+  Duration(hours: 1),
+  Duration(hours: 4),
+];
+
 /// How often the background loop checks the queue for due retries.
 const retryPollInterval = Duration(seconds: 30);

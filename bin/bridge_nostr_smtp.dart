@@ -1,5 +1,7 @@
+import 'package:bridge_nostr_smtp/src/decision.dart';
 import 'package:bridge_nostr_smtp/src/delivery.dart';
 import 'package:bridge_nostr_smtp/src/dsn.dart';
+import 'package:bridge_nostr_smtp/src/eml_store.dart';
 import 'package:bridge_nostr_smtp/src/email_mime.dart';
 import 'package:bridge_nostr_smtp/src/retry_queue.dart';
 import 'package:bridge_nostr_smtp/src/seen_store.dart';
@@ -54,9 +56,17 @@ void main(List<String> arguments) async {
   final seen = SeenStore(db);
   // --- Persistent queue for emails awaiting another delivery attempt ---
   final queue = RetryQueue(db);
+  // --- On-disk store of resolved .eml files (reused by phase-B retries) ---
+  final eml = EmlStore(env['EML_DIR'] ?? 'eml');
+  // --- Optional policy check before sending an email out ---
+  final decider = Decider(
+    url: env['DECISION_URL'],
+    token: env['DECISION_TOKEN'],
+    mode: decisionModeFromString(env['DECISION_PAYLOAD_MODE']),
+  );
 
   // --- Drain due retries periodically (resumes after a restart) ---
-  startRetryLoop(ndk, queue, pubkey);
+  startRetryLoop(ndk, decider, queue, eml, pubkey);
 
   print('Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} ...');
 
@@ -92,13 +102,16 @@ void main(List<String> arguments) async {
 
       await deliverEmail(
         ndk: ndk,
+        decider: decider,
         queue: queue,
+        eml: eml,
         eventId: event.id,
         rumor: rumor,
         sender: sender,
         emailId: emailId,
         recipientPubkey: pubkey,
         attempt: 0,
+        hasEml: false,
       );
     } catch (e) {
       print('Failed to handle gift wrap: $e');

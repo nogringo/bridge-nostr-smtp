@@ -2,6 +2,11 @@ import 'package:ndk/ndk.dart';
 
 /// An email awaiting another delivery attempt, persisted so retries survive a
 /// restart. Keyed by the gift wrap event id.
+///
+/// [hasEml] tells which phase the email is in: false means the MIME still has
+/// to be fetched (phase A), true means it is already stored on disk and only
+/// the policy check / delivery has to be retried (phase B). [attempt] counts
+/// within the current phase.
 class PendingEmail {
   final String eventId;
   final Nip01Event rumor;
@@ -9,6 +14,7 @@ class PendingEmail {
   final String? emailId;
   final int attempt;
   final int nextAttemptAt;
+  final bool hasEml;
 
   PendingEmail({
     required this.eventId,
@@ -17,6 +23,7 @@ class PendingEmail {
     required this.emailId,
     required this.attempt,
     required this.nextAttemptAt,
+    required this.hasEml,
   });
 
   Map<String, Object?> toMap() => {
@@ -25,6 +32,7 @@ class PendingEmail {
     'emailId': emailId,
     'attempt': attempt,
     'nextAttemptAt': nextAttemptAt,
+    'hasEml': hasEml,
   };
 
   factory PendingEmail.fromMap(String eventId, Map<String, Object?> m) =>
@@ -35,5 +43,6 @@ class PendingEmail {
         emailId: m['emailId'] as String?,
         attempt: m['attempt'] as int,
         nextAttemptAt: m['nextAttemptAt'] as int,
+        hasEml: (m['hasEml'] as bool?) ?? false,
       );
 }
