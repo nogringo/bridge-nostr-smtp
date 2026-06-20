@@ -5,6 +5,7 @@ import 'package:dotenv/dotenv.dart';
 import 'package:enough_mail_plus/enough_mail.dart';
 import 'package:ndk/ndk.dart';
 import 'package:ndk/shared/nips/nip01/bip340.dart';
+import 'package:sembast/sembast_io.dart' as sembast;
 
 void main(List<String> arguments) async {
   // --- Load private key from .env (NSEC=nsec1... or hex) ---
@@ -31,11 +32,16 @@ void main(List<String> arguments) async {
     return;
   }
 
-  // --- Init NDK ---
+  // --- Open the shared sembast database (ndk cache + dedup) ---
+  final db = await sembast.databaseFactoryIo.openDatabase(
+    env['DB_PATH'] ?? 'bridge.db',
+  );
+
+  // --- Init NDK with a persistent sembast cache ---
   final ndk = Ndk(
     NdkConfig(
       eventVerifier: Bip340EventVerifier(),
-      cache: MemCacheManager(),
+      cache: SembastCacheManager(db),
       bootstrapRelays: relays,
     ),
   );
@@ -43,8 +49,8 @@ void main(List<String> arguments) async {
   // --- Login with the private key (required to decrypt) ---
   ndk.accounts.loginPrivateKey(pubkey: pubkey, privkey: privateKey);
 
-  // --- Persistent dedup so each gift wrap is handled at most once ---
-  final seen = await SeenStore.open(env['DB_PATH'] ?? 'bridge.db');
+  // --- Dedup so each gift wrap is handled at most once ---
+  final seen = SeenStore(db);
 
   print('Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} ...');
 
