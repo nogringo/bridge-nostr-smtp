@@ -5,6 +5,7 @@ import 'package:bridge_nostr_smtp/src/eml_store.dart';
 import 'package:bridge_nostr_smtp/src/email_mime.dart';
 import 'package:bridge_nostr_smtp/src/retry_queue.dart';
 import 'package:bridge_nostr_smtp/src/seen_store.dart';
+import 'package:bridge_nostr_smtp/src/smtp_sender.dart';
 import 'package:dotenv/dotenv.dart';
 import 'package:ndk/ndk.dart';
 import 'package:ndk/shared/nips/nip01/bip340.dart';
@@ -41,6 +42,23 @@ void main(List<String> arguments) async {
     days: int.tryParse(env['MAX_GIFTWRAP_AGE_DAYS'] ?? '') ?? 4,
   );
 
+  // --- SMTP smarthost (required: the bridge has nothing to do without it) ---
+  final smtpHost = env['SMTP_HOST'] ?? '';
+  if (smtpHost.isEmpty) {
+    print('Missing SMTP_HOST in .env');
+    return;
+  }
+  final smtpUser = env['SMTP_USERNAME'];
+  final smtpPass = env['SMTP_PASSWORD'];
+  final smtp = SmtpSender(
+    host: smtpHost,
+    port: int.tryParse(env['SMTP_PORT'] ?? '') ?? 587,
+    secure: (env['SMTP_SECURE'] ?? '').toLowerCase() == 'true',
+    username: (smtpUser ?? '').isEmpty ? null : smtpUser,
+    password: (smtpPass ?? '').isEmpty ? null : smtpPass,
+    clientDomain: env['SMTP_CLIENT_DOMAIN'] ?? 'localhost',
+  );
+
   // --- Open the shared sembast database (ndk cache + dedup + retry queue) ---
   final db = await sembast.databaseFactoryIo.openDatabase(
     env['DB_PATH'] ?? 'bridge.db',
@@ -72,7 +90,7 @@ void main(List<String> arguments) async {
   );
 
   // --- Drain due retries periodically (resumes after a restart) ---
-  startRetryLoop(ndk, decider, queue, eml, pubkey);
+  startRetryLoop(ndk, decider, smtp, queue, eml, pubkey);
 
   print('Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} ...');
 
@@ -121,6 +139,7 @@ void main(List<String> arguments) async {
       await deliverEmail(
         ndk: ndk,
         decider: decider,
+        smtp: smtp,
         queue: queue,
         eml: eml,
         eventId: event.id,

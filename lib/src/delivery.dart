@@ -10,6 +10,7 @@ import 'email_mime.dart';
 import 'models/pending_email.dart';
 import 'retry.dart';
 import 'retry_queue.dart';
+import 'smtp_sender.dart';
 
 /// Periodically retry due emails. Because the queue is persisted, a restart
 /// reloads pending emails and resumes their backoff. The guard skips a tick
@@ -17,6 +18,7 @@ import 'retry_queue.dart';
 void startRetryLoop(
   Ndk ndk,
   Decider decider,
+  SmtpSender smtp,
   RetryQueue queue,
   EmlStore eml,
   String recipientPubkey,
@@ -28,12 +30,12 @@ void startRetryLoop(
     try {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       //! Sequential on purpose for now; revisit (bounded parallelism or a
-      //! per-tick cap) once SMTP delivery is added, as a slow delivery blocks
-      //! the rest of the batch.
+      //! per-tick cap), as a slow SMTP delivery blocks the rest of the batch.
       for (final pending in await queue.due(now)) {
         await deliverEmail(
           ndk: ndk,
           decider: decider,
+          smtp: smtp,
           queue: queue,
           eml: eml,
           eventId: pending.eventId,
@@ -57,16 +59,17 @@ void startRetryLoop(
 ///
 /// Phase A ([hasEml] false): resolve the MIME (inline or Blossom) and store the
 /// `.eml` on disk. Phase B ([hasEml] true): read the stored `.eml`, run the
-/// optional policy check, and (for now) print it.
+/// optional policy check, and deliver it over SMTP.
 ///
-/// Permanent errors (unrecoverable content, policy deny) fail the email.
-/// Temporary errors re-queue it with backoff: phase A uses [retryDelays]
+/// Permanent errors (unrecoverable content, policy deny, SMTP 5xx) fail the
+/// email. Temporary errors re-queue it with backoff: phase A uses [retryDelays]
 /// (waiting for the blob), phase B uses [deliveryRetryDelays] (retrying the
 /// policy/send without re-fetching). The sender is notified via a DSN at each
 /// outcome when an `email-id` is present.
 Future<void> deliverEmail({
   required Ndk ndk,
   required Decider decider,
+  required SmtpSender smtp,
   required RetryQueue queue,
   required EmlStore eml,
   required String eventId,
@@ -167,8 +170,34 @@ Future<void> deliverEmail({
     return;
   }
 
-  await _drop(queue, eml, eventId);
-  _printEmail(sender, email);
+  // Allowed: deliver over SMTP.
+  final mailFrom = rumor.getFirstTag('mail-from');
+  final recipients = rumor.getTags('rcpt-to');
+  if (mailFrom == null || recipients.isEmpty) {
+    // Not a bridge-bound email (no SMTP routing): nothing to deliver.
+    await _drop(queue, eml, eventId);
+    print('Skipping non-bridge email $eventId (no mail-from/rcpt-to)');
+    return;
+  }
+
+  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  try {
+    final info = await smtp.send(
+      message: email,
+      from: MailAddress(null, mailFrom),
+      recipients: recipients.map((r) => MailAddress(null, r)).toList(),
+    );
+    await _drop(queue, eml, eventId);
+    await _notify(ndk, emailId, sender, 'delivered', 'Delivered: $info',
+        recipient: recipients.join(', '), attemptedAt: now);
+  } on SmtpPermanentError catch (e) {
+    await _drop(queue, eml, eventId);
+    await _notify(ndk, emailId, sender, 'failed', 'SMTP rejected: $e',
+        recipient: recipients.join(', '), attemptedAt: now);
+  } catch (e) {
+    await _scheduleRetry(ndk, queue, eml, eventId, rumor, sender, emailId,
+        attempt, true, deliveryRetryDelays, 'SMTP delivery failed', e);
+  }
 }
 
 /// Forget an email entirely (delivered or permanently failed).
@@ -220,8 +249,10 @@ Future<void> _notify(
   String? emailId,
   String sender,
   String status,
-  String details,
-) async {
+  String details, {
+  String? recipient,
+  int? attemptedAt,
+}) async {
   if (emailId == null) return;
   await sendDsn(
     ndk,
@@ -229,20 +260,8 @@ Future<void> _notify(
     senderPubkey: sender,
     status: status,
     details: details,
+    recipient: recipient,
+    attemptedAt: attemptedAt,
   );
   print('DSN sent ($status) for email-id $emailId');
-}
-
-void _printEmail(String sender, MimeMessage email) {
-  final body =
-      email.decodeTextPlainPart() ??
-      email.decodeTextHtmlPart() ??
-      '(no text part)';
-
-  print('\n=== Email received ===');
-  print('author:  $sender');
-  print('from:    ${email.from?.join(', ') ?? '-'}');
-  print('to:      ${email.to?.join(', ') ?? '-'}');
-  print('subject: ${email.decodeSubject() ?? '-'}');
-  print('body:\n$body');
 }
