@@ -35,6 +35,12 @@ void main(List<String> arguments) async {
     return;
   }
 
+  // --- Freshness window: drop gift wraps older than this. Kept generous
+  // because NIP-59 backdates the wrap created_at by up to ~2 days. ---
+  final maxAge = Duration(
+    days: int.tryParse(env['MAX_GIFTWRAP_AGE_DAYS'] ?? '') ?? 4,
+  );
+
   // --- Open the shared sembast database (ndk cache + dedup + retry queue) ---
   final db = await sembast.databaseFactoryIo.openDatabase(
     env['DB_PATH'] ?? 'bridge.db',
@@ -71,11 +77,23 @@ void main(List<String> arguments) async {
   print('Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} ...');
 
   // --- Subscribe to gift wraps (kind 1059) addressed to me ---
+  // `since` lets relays drop the old backlog; the per-event check below also
+  // catches anything older over a long-running process.
   final sub = ndk.requests.subscription(
-    filter: Filter(kinds: [1059], pTags: [pubkey]),
+    filter: Filter(
+      kinds: [1059],
+      pTags: [pubkey],
+      since: DateTime.now().millisecondsSinceEpoch ~/ 1000 - maxAge.inSeconds,
+    ),
   );
 
   sub.stream.listen((event) async {
+    // Drop gift wraps older than the freshness window. created_at is readable
+    // without decrypting, so this is instant; no DSN since the email-id is only
+    // available after unwrapping.
+    final cutoff = DateTime.now().millisecondsSinceEpoch ~/ 1000 - maxAge.inSeconds;
+    if (event.createdAt < cutoff) return;
+
     // Skip gift wraps already handled (relay redelivery or a previous run).
     if (!await seen.reserve(event.id)) return;
 
