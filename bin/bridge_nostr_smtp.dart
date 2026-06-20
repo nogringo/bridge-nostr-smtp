@@ -1,8 +1,9 @@
+import 'package:bridge_nostr_smtp/src/delivery.dart';
 import 'package:bridge_nostr_smtp/src/dsn.dart';
 import 'package:bridge_nostr_smtp/src/email_mime.dart';
+import 'package:bridge_nostr_smtp/src/retry_queue.dart';
 import 'package:bridge_nostr_smtp/src/seen_store.dart';
 import 'package:dotenv/dotenv.dart';
-import 'package:enough_mail_plus/enough_mail.dart';
 import 'package:ndk/ndk.dart';
 import 'package:ndk/shared/nips/nip01/bip340.dart';
 import 'package:sembast/sembast_io.dart' as sembast;
@@ -32,7 +33,7 @@ void main(List<String> arguments) async {
     return;
   }
 
-  // --- Open the shared sembast database (ndk cache + dedup) ---
+  // --- Open the shared sembast database (ndk cache + dedup + retry queue) ---
   final db = await sembast.databaseFactoryIo.openDatabase(
     env['DB_PATH'] ?? 'bridge.db',
   );
@@ -51,6 +52,11 @@ void main(List<String> arguments) async {
 
   // --- Dedup so each gift wrap is handled at most once ---
   final seen = SeenStore(db);
+  // --- Persistent queue for emails awaiting another delivery attempt ---
+  final queue = RetryQueue(db);
+
+  // --- Drain due retries periodically (resumes after a restart) ---
+  startRetryLoop(ndk, queue, pubkey);
 
   print('Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} ...');
 
@@ -71,7 +77,7 @@ void main(List<String> arguments) async {
       // The authenticated author is the seal pubkey, not rumor.pubKey.
       final sender = result.seal.pubKey;
 
-      // ACK receipt first: fetching the MIME may hit Blossom over the network.
+      // ACK receipt before fetching the MIME (which may hit Blossom).
       final emailId = rumor.getFirstTag('email-id');
       if (emailId != null) {
         await sendDsn(
@@ -84,49 +90,16 @@ void main(List<String> arguments) async {
         print('DSN sent (queued) for email-id $emailId');
       }
 
-      final String mime;
-      try {
-        mime = await loadMime(ndk, rumor, sender, pubkey);
-      } on PermanentMimeError catch (e) {
-        // Malformed/undecryptable email: it will never be recoverable.
-        if (emailId != null) {
-          await sendDsn(
-            ndk,
-            emailId: emailId,
-            senderPubkey: sender,
-            status: 'failed',
-            details: 'Email content is unrecoverable: $e',
-          );
-          print('DSN sent (failed) for email-id $emailId: $e');
-        }
-        return;
-      } catch (e) {
-        // Blob not retrievable yet (still uploading/propagating): temporary.
-        if (emailId != null) {
-          await sendDsn(
-            ndk,
-            emailId: emailId,
-            senderPubkey: sender,
-            status: 'delayed',
-            details: 'Could not retrieve email content yet: $e',
-          );
-          print('DSN sent (delayed) for email-id $emailId: $e');
-        }
-        return;
-      }
-
-      final email = MimeMessage.parseFromText(mime);
-      final body =
-          email.decodeTextPlainPart() ??
-          email.decodeTextHtmlPart() ??
-          '(no text part)';
-
-      print('\n=== Email received ===');
-      print('author:  $sender');
-      print('from:    ${email.from?.join(', ') ?? '-'}');
-      print('to:      ${email.to?.join(', ') ?? '-'}');
-      print('subject: ${email.decodeSubject() ?? '-'}');
-      print('body:\n$body');
+      await deliverEmail(
+        ndk: ndk,
+        queue: queue,
+        eventId: event.id,
+        rumor: rumor,
+        sender: sender,
+        emailId: emailId,
+        recipientPubkey: pubkey,
+        attempt: 0,
+      );
     } catch (e) {
       print('Failed to handle gift wrap: $e');
     }
