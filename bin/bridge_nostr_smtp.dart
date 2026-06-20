@@ -1,3 +1,4 @@
+import 'package:bridge_nostr_smtp/src/dsn.dart';
 import 'package:bridge_nostr_smtp/src/email_mime.dart';
 import 'package:dotenv/dotenv.dart';
 import 'package:enough_mail_plus/enough_mail.dart';
@@ -56,7 +57,51 @@ void main(List<String> arguments) async {
 
       // The authenticated author is the seal pubkey, not rumor.pubKey.
       final sender = result.seal.pubKey;
-      final mime = await loadMime(ndk, rumor, sender, pubkey);
+
+      // ACK receipt first: fetching the MIME may hit Blossom over the network.
+      final emailId = rumor.getFirstTag('email-id');
+      if (emailId != null) {
+        await sendDsn(
+          ndk,
+          emailId: emailId,
+          senderPubkey: sender,
+          status: 'queued',
+          details: 'Email received by the bridge, queued for delivery',
+        );
+        print('DSN sent (queued) for email-id $emailId');
+      }
+
+      final String mime;
+      try {
+        mime = await loadMime(ndk, rumor, sender, pubkey);
+      } on PermanentMimeError catch (e) {
+        // Malformed/undecryptable email: it will never be recoverable.
+        if (emailId != null) {
+          await sendDsn(
+            ndk,
+            emailId: emailId,
+            senderPubkey: sender,
+            status: 'failed',
+            details: 'Email content is unrecoverable: $e',
+          );
+          print('DSN sent (failed) for email-id $emailId: $e');
+        }
+        return;
+      } catch (e) {
+        // Blob not retrievable yet (still uploading/propagating): temporary.
+        if (emailId != null) {
+          await sendDsn(
+            ndk,
+            emailId: emailId,
+            senderPubkey: sender,
+            status: 'delayed',
+            details: 'Could not retrieve email content yet: $e',
+          );
+          print('DSN sent (delayed) for email-id $emailId: $e');
+        }
+        return;
+      }
+
       final email = MimeMessage.parseFromText(mime);
       final body =
           email.decodeTextPlainPart() ??
