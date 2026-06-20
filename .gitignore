@@ -4,3 +4,6 @@
 
 # Local secrets
 .env
+
+# Local dedup database
+*.db

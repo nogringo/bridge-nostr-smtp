@@ -68,10 +68,7 @@ Future<String> loadMime(
 /// A HEAD request rejects an oversized blob up front (via Content-Length), and
 /// the body is streamed so the download is aborted as soon as the limit is
 /// crossed, even if the server lied about (or omitted) the declared size.
-Future<Uint8List> _fetchEncryptedBlob(
-  List<String> servers,
-  String hash,
-) async {
+Future<Uint8List> _fetchEncryptedBlob(List<String> servers, String hash) async {
   final client = http.Client();
   Object? lastError;
   try {
@@ -97,9 +94,7 @@ Future<Uint8List> _fetchEncryptedBlob(
         await for (final chunk in response.stream) {
           bytes.add(chunk);
           if (bytes.length > maxMimeBytes) {
-            throw PermanentMimeError(
-              'Email too large: > $maxMimeBytes bytes',
-            );
+            throw PermanentMimeError('Email too large: > $maxMimeBytes bytes');
           }
         }
         return bytes.toBytes();

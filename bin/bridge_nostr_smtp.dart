@@ -1,5 +1,6 @@
 import 'package:bridge_nostr_smtp/src/dsn.dart';
 import 'package:bridge_nostr_smtp/src/email_mime.dart';
+import 'package:bridge_nostr_smtp/src/seen_store.dart';
 import 'package:dotenv/dotenv.dart';
 import 'package:enough_mail_plus/enough_mail.dart';
 import 'package:ndk/ndk.dart';
@@ -42,6 +43,9 @@ void main(List<String> arguments) async {
   // --- Login with the private key (required to decrypt) ---
   ndk.accounts.loginPrivateKey(pubkey: pubkey, privkey: privateKey);
 
+  // --- Persistent dedup so each gift wrap is handled at most once ---
+  final seen = await SeenStore.open(env['DB_PATH'] ?? 'bridge.db');
+
   print('Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} ...');
 
   // --- Subscribe to gift wraps (kind 1059) addressed to me ---
@@ -50,6 +54,9 @@ void main(List<String> arguments) async {
   );
 
   sub.stream.listen((event) async {
+    // Skip gift wraps already handled (relay redelivery or a previous run).
+    if (!await seen.reserve(event.id)) return;
+
     try {
       final result = await ndk.giftWrap.fromGiftWrapWithInfo(giftWrap: event);
       final rumor = result.rumor;
