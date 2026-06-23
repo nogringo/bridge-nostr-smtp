@@ -7,6 +7,7 @@ import 'decision.dart';
 import 'dsn.dart';
 import 'eml_store.dart';
 import 'email_mime.dart';
+import 'logging.dart';
 import 'models/pending_email.dart';
 import 'retry.dart';
 import 'retry_queue.dart';
@@ -48,7 +49,7 @@ void startRetryLoop(
         );
       }
     } catch (e) {
-      print('Retry loop error: $e');
+      log.warning('retry loop error', e);
     } finally {
       draining = false;
     }
@@ -86,6 +87,7 @@ Future<void> deliverEmail({
     try {
       mime = await loadMime(ndk, rumor, sender, recipientPubkey);
     } on PermanentMimeError catch (e) {
+      log.warning('email ${shortId(eventId)} dropped: content unrecoverable', e);
       await _drop(queue, eml, eventId);
       await _notify(
         ndk,
@@ -113,6 +115,7 @@ Future<void> deliverEmail({
       return;
     }
     await eml.write(eventId, mime);
+    log.fine('email ${shortId(eventId)} content resolved (${mime.length} bytes)');
     // Resolved: switch to phase B with a fresh attempt counter.
     attempt = 0;
   } else {
@@ -149,6 +152,7 @@ Future<void> deliverEmail({
       rawMime: mime,
     );
   } on DecisionDenied catch (e) {
+    log.info('email ${shortId(eventId)} rejected by policy', e);
     await _drop(queue, eml, eventId);
     await _notify(ndk, emailId, sender, 'failed', 'Rejected by policy: $e');
     return;
@@ -179,6 +183,9 @@ Future<void> deliverEmail({
       from: MailAddress(null, rumor.getFirstTag('mail-from')!),
       recipients: recipients.map((r) => MailAddress(null, r)).toList(),
     );
+    log.info(
+      'email ${shortId(eventId)} delivered to ${recipients.join(', ')}: $info',
+    );
     await _drop(queue, eml, eventId);
     await _notify(
       ndk,
@@ -190,6 +197,7 @@ Future<void> deliverEmail({
       attemptedAt: now,
     );
   } on SmtpPermanentError catch (e) {
+    log.warning('email ${shortId(eventId)} failed: SMTP rejected', e);
     await _drop(queue, eml, eventId);
     await _notify(
       ndk,
@@ -241,6 +249,10 @@ Future<void> _scheduleRetry(
   Object error,
 ) async {
   if (attempt >= delays.length) {
+    log.warning(
+      'email ${shortId(eventId)} gave up after $attempt attempts ($reason)',
+      error,
+    );
     await _drop(queue, eml, eventId);
     await _notify(ndk, emailId, sender, 'failed', '$reason, gave up: $error');
     return;
@@ -257,6 +269,10 @@ Future<void> _scheduleRetry(
       nextAttemptAt: now + delay.inSeconds,
       hasEml: hasEml,
     ),
+  );
+  log.info(
+    'email ${shortId(eventId)} $reason, retry ${attempt + 1} in $delay',
+    error,
   );
   await _notify(ndk, emailId, sender, 'delayed', '$reason, retrying in $delay');
 }
@@ -281,5 +297,5 @@ Future<void> _notify(
     recipient: recipient,
     attemptedAt: attemptedAt,
   );
-  print('DSN sent ($status) for email-id $emailId');
+  log.fine('DSN $status sent for email-id $emailId');
 }

@@ -3,6 +3,7 @@ import 'package:bridge_nostr_smtp/src/delivery.dart';
 import 'package:bridge_nostr_smtp/src/dsn.dart';
 import 'package:bridge_nostr_smtp/src/eml_store.dart';
 import 'package:bridge_nostr_smtp/src/email_mime.dart';
+import 'package:bridge_nostr_smtp/src/logging.dart';
 import 'package:bridge_nostr_smtp/src/retry_queue.dart';
 import 'package:bridge_nostr_smtp/src/seen_store.dart';
 import 'package:bridge_nostr_smtp/src/smtp_sender.dart';
@@ -14,9 +15,10 @@ import 'package:sembast/sembast_io.dart' as sembast;
 void main(List<String> arguments) async {
   // --- Load private key from .env (NSEC=nsec1... or hex) ---
   final env = DotEnv(includePlatformEnvironment: true)..load();
+  setupLogging(env['LOG_LEVEL']);
   final keyInput = env['NSEC'];
   if (keyInput == null || keyInput.isEmpty) {
-    print('Missing NSEC in .env');
+    log.severe('Missing NSEC in .env');
     return;
   }
 
@@ -32,7 +34,7 @@ void main(List<String> arguments) async {
       .where((r) => r.isNotEmpty)
       .toList();
   if (relays.isEmpty) {
-    print('Missing RELAYS in .env');
+    log.severe('Missing RELAYS in .env');
     return;
   }
 
@@ -45,7 +47,7 @@ void main(List<String> arguments) async {
   // --- SMTP smarthost (required: the bridge has nothing to do without it) ---
   final smtpHost = env['SMTP_HOST'] ?? '';
   if (smtpHost.isEmpty) {
-    print('Missing SMTP_HOST in .env');
+    log.severe('Missing SMTP_HOST in .env');
     return;
   }
   final smtpUser = env['SMTP_USERNAME'];
@@ -92,7 +94,10 @@ void main(List<String> arguments) async {
   // --- Drain due retries periodically (resumes after a restart) ---
   startRetryLoop(ndk, decider, smtp, queue, eml, pubkey);
 
-  print('Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} ...');
+  log.info(
+    'Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} '
+    'via ${relays.length} relay(s), SMTP smarthost $smtpHost',
+  );
 
   // --- Subscribe to gift wraps (kind 1059) addressed to me ---
   // `since` lets relays drop the old backlog; the per-event check below also
@@ -134,6 +139,11 @@ void main(List<String> arguments) async {
 
       // ACK receipt before fetching the MIME (which may hit Blossom).
       final emailId = rumor.getFirstTag('email-id');
+      log.info(
+        'email ${shortId(event.id)} received (kind ${rumor.kind}, '
+        'id ${emailId ?? 'none'}) from ${shortId(sender)} '
+        'to ${rumor.getTags('rcpt-to').join(', ')}',
+      );
       if (emailId != null) {
         await sendDsn(
           ndk,
@@ -142,7 +152,7 @@ void main(List<String> arguments) async {
           status: 'queued',
           details: 'Email received by the bridge, queued for delivery',
         );
-        print('DSN sent (queued) for email-id $emailId');
+        log.fine('DSN queued sent for email-id $emailId');
       }
 
       await deliverEmail(
@@ -160,7 +170,7 @@ void main(List<String> arguments) async {
         hasEml: false,
       );
     } catch (e) {
-      print('Failed to handle gift wrap: $e');
+      log.warning('failed to handle gift wrap ${shortId(event.id)}', e);
     }
   });
 }
