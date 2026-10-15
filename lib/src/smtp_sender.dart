@@ -20,6 +20,9 @@ class SmtpSender {
   final String? password;
   final String clientDomain;
 
+  /// Upper bound on a whole SMTP session, after which the email is retried.
+  final Duration sessionTimeout;
+
   SmtpSender({
     required this.host,
     required this.port,
@@ -27,6 +30,7 @@ class SmtpSender {
     required this.username,
     required this.password,
     required this.clientDomain,
+    this.sessionTimeout = const Duration(minutes: 2),
   });
 
   bool get isConfigured => host.isNotEmpty;
@@ -41,35 +45,59 @@ class SmtpSender {
   }) async {
     final client = SmtpClient(clientDomain, isLogEnabled: false);
     try {
-      await client.connectToServer(host, port, isSecure: secure);
-      await client.ehlo();
-      if (!secure && client.serverInfo.supportsStartTls) {
-        await client.startTls();
-        await client.ehlo();
-      }
-      final user = username;
-      final pass = password;
-      if (user != null && pass != null) {
-        await client.authenticate(user, pass, AuthMechanism.login);
-      }
-      final response = await client.sendMessage(
+      // enough_mail_plus has no per-command timeout: a silent server would
+      // otherwise hold the (sequential) retry loop forever.
+      return await _session(
+        client,
         message,
-        from: from,
-        recipients: recipients,
-      );
-      return 'SMTP ${response.code}';
+        from,
+        recipients,
+      ).timeout(sessionTimeout);
     } on SmtpException catch (e) {
       final code = e.response.code ?? 0;
-      if (code >= 500 && code < 600) {
+      // enough_mail_plus reports a lost connection as a synthetic 500, so only
+      // a reply over a live connection is a real rejection.
+      if (client.isConnected && code >= 500 && code < 600) {
         throw SmtpPermanentError('SMTP $code: $e');
       }
       rethrow;
     } finally {
-      try {
-        await client.quit();
-      } catch (_) {
-        // Best effort: the connection may already be gone.
+      // quit() never completes once the connection is gone.
+      if (client.isConnected) {
+        try {
+          await client.quit().timeout(_quitTimeout);
+        } catch (_) {
+          // Best effort: the server may stop answering.
+        }
       }
+      await client.disconnect();
     }
   }
+
+  Future<String> _session(
+    SmtpClient client,
+    MimeMessage message,
+    MailAddress from,
+    List<MailAddress> recipients,
+  ) async {
+    await client.connectToServer(host, port, isSecure: secure);
+    await client.ehlo();
+    if (!secure && client.serverInfo.supportsStartTls) {
+      await client.startTls();
+      await client.ehlo();
+    }
+    final user = username;
+    final pass = password;
+    if (user != null && pass != null) {
+      await client.authenticate(user, pass, AuthMechanism.login);
+    }
+    final response = await client.sendMessage(
+      message,
+      from: from,
+      recipients: recipients,
+    );
+    return 'SMTP ${response.code}';
+  }
 }
+
+const _quitTimeout = Duration(seconds: 10);

@@ -221,10 +221,10 @@ packages:
     dependency: "direct main"
     description:
       name: enough_mail_plus
-      sha256: ae217a2491f7274236f06745087a453de5034d973d1bf70859d88b0cdeca38f0
+      sha256: "9ee046af37f94e24b487dc8380b9a06d55252739cc7d7df4ec5b05a268252f47"
       url: "https://pub.dev"
     source: hosted
-    version: "2.2.4"
+    version: "2.3.0"
   equatable:
     dependency: transitive
     description:
