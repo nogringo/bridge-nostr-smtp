@@ -23,6 +23,7 @@ void startRetryLoop(
   RetryQueue queue,
   EmlStore eml,
   String recipientPubkey,
+  List<String> indexerRelays,
 ) {
   bool draining = false;
   Timer.periodic(retryPollInterval, (_) async {
@@ -44,6 +45,7 @@ void startRetryLoop(
           sender: pending.sender,
           emailId: pending.emailId,
           recipientPubkey: recipientPubkey,
+          indexerRelays: indexerRelays,
           attempt: pending.attempt,
           hasEml: pending.hasEml,
         );
@@ -78,6 +80,7 @@ Future<void> deliverEmail({
   required String sender,
   required String? emailId,
   required String recipientPubkey,
+  required List<String> indexerRelays,
   required int attempt,
   required bool hasEml,
 }) async {
@@ -85,7 +88,7 @@ Future<void> deliverEmail({
   if (!hasEml) {
     // Phase A: fetch the MIME.
     try {
-      mime = await loadMime(ndk, rumor, sender, recipientPubkey);
+      mime = await loadMime(ndk, rumor, sender, recipientPubkey, indexerRelays);
     } on PermanentMimeError catch (e) {
       log.warning(
         'email ${shortId(eventId)} dropped: content unrecoverable',

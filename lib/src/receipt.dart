@@ -21,6 +21,7 @@ Future<void> handleGiftWrap(
   required RetryQueue queue,
   required EmlStore eml,
   required String recipientPubkey,
+  required List<String> indexerRelays,
   required Duration maxAge,
 }) async {
   // Drop gift wraps older than the freshness window. created_at is readable
@@ -78,6 +79,7 @@ Future<void> handleGiftWrap(
       sender: sender,
       emailId: emailId,
       recipientPubkey: recipientPubkey,
+      indexerRelays: indexerRelays,
       attempt: 0,
       hasEml: false,
     );

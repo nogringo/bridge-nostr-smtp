@@ -5,6 +5,8 @@ import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
 import 'package:ndk/ndk.dart';
 
+import 'outbox.dart';
+
 /// Rumor kinds that carry an email.
 const emailKinds = {1301, 322};
 
@@ -29,11 +31,15 @@ class PermanentMimeError implements Exception {
 ///
 /// [senderPubkey] must be the authenticated seal pubkey, not `rumor.pubKey`
 /// (the rumor is unsigned, so its pubkey is not trustworthy).
+///
+/// Blossom server lists (kind 10063) are read from each user's NIP-65 write
+/// relays, themselves found on [indexerRelays].
 Future<String> loadMime(
   Ndk ndk,
   Nip01Event rumor,
   String senderPubkey,
   String recipientPubkey,
+  List<String> indexerRelays,
 ) async {
   final hash = rumor.getFirstTag('x');
   if (rumor.content.isNotEmpty || hash == null) return rumor.content;
@@ -45,10 +51,22 @@ Future<String> loadMime(
   }
 
   // Both sender and recipient Blossom server lists may hold the blob.
-  final servers = await ndk.blossomUserServerList.getUserServerList(
-    pubkeys: [senderPubkey, recipientPubkey],
+  final serverLists = await Future.wait(
+    [senderPubkey, recipientPubkey].map(
+      (pubkey) => fetchFromOutbox(
+        ndk,
+        pubkey,
+        Blossom.kBlossomUserServerList,
+        indexerRelays,
+      ),
+    ),
   );
-  if (servers == null || servers.isEmpty) {
+  final servers = {
+    for (final list in serverLists.nonNulls)
+      for (final tag in list.tags)
+        if (tag.length > 1 && tag[0] == 'server') tag[1],
+  }.toList();
+  if (servers.isEmpty) {
     throw Exception('No Blossom servers found for the email');
   }
 

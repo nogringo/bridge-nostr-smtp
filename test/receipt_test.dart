@@ -54,6 +54,7 @@ void main() {
     queue: bridge.queue,
     eml: bridge.eml,
     recipientPubkey: bridge.pubkey,
+    indexerRelays: [bridge.relay.url],
     maxAge: maxAge,
   );
 

@@ -75,6 +75,7 @@ void main() {
     sender: sender.publicKey,
     emailId: emailId,
     recipientPubkey: bridge.pubkey,
+    indexerRelays: [bridge.relay.url],
     attempt: attempt,
     hasEml: hasEml,
   );

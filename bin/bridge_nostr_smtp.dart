@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:bridge_nostr_smtp/src/decision.dart';
 import 'package:bridge_nostr_smtp/src/delivery.dart';
 import 'package:bridge_nostr_smtp/src/eml_store.dart';
 import 'package:bridge_nostr_smtp/src/logging.dart';
+import 'package:bridge_nostr_smtp/src/outbox.dart';
 import 'package:bridge_nostr_smtp/src/receipt.dart';
 import 'package:bridge_nostr_smtp/src/retry_queue.dart';
 import 'package:bridge_nostr_smtp/src/seen_store.dart';
@@ -26,14 +29,16 @@ void main(List<String> arguments) async {
       : keyInput;
   final pubkey = Bip340.getPublicKey(privateKey);
 
-  // --- Load bootstrap relays from .env (comma-separated) ---
-  final relays = (env['RELAYS'] ?? '')
-      .split(',')
-      .map((r) => r.trim())
-      .where((r) => r.isNotEmpty)
-      .toList();
-  if (relays.isEmpty) {
-    log.severe('Missing RELAYS in .env');
+  // --- Indexer relays, where NIP-65 relay lists (kind 10002) are read ---
+  final indexerRelays =
+      (env['INDEXER_RELAYS'] ??
+              'wss://purplepag.es,wss://user.kindpag.es,wss://indexer.coracle.social')
+          .split(',')
+          .map((r) => r.trim())
+          .where((r) => r.isNotEmpty)
+          .toList();
+  if (indexerRelays.isEmpty) {
+    log.severe('INDEXER_RELAYS is empty');
     return;
   }
 
@@ -70,12 +75,37 @@ void main(List<String> arguments) async {
     NdkConfig(
       eventVerifier: Bip340EventVerifier(),
       cache: SembastCacheManager(db),
-      bootstrapRelays: relays,
+      // Every request names its relays; [] also keeps ndk off its defaults.
+      bootstrapRelays: [],
     ),
   );
 
   // --- Login with the private key (required to decrypt) ---
   ndk.accounts.loginPrivateKey(pubkey: pubkey, privkey: privateKey);
+
+  // --- Inbox relays: senders deliver to our NIP-17 DM relays (kind 10050),
+  // read from our NIP-65 outbox (kind 10002) found on the indexer relays ---
+  final outboxRelays = await fetchWriteRelays(
+    ndk,
+    pubkey,
+    indexerRelays,
+    cacheRead: false,
+  );
+  if (outboxRelays.isEmpty) {
+    log.severe('No NIP-65 write relays published for this key');
+    await db.close();
+    exit(1);
+  }
+  final inboxRelays = await ndk.userRelayLists.getDmRelays(
+    pubkey,
+    forceRefresh: true,
+    discoveryRelays: outboxRelays,
+  );
+  if (inboxRelays == null || inboxRelays.isEmpty) {
+    log.severe('No kind 10050 DM relay list published for this key');
+    await db.close();
+    exit(1);
+  }
 
   // --- Dedup so each gift wrap is handled at most once ---
   final seen = SeenStore(db);
@@ -91,11 +121,11 @@ void main(List<String> arguments) async {
   );
 
   // --- Drain due retries periodically (resumes after a restart) ---
-  startRetryLoop(ndk, decider, smtp, queue, eml, pubkey);
+  startRetryLoop(ndk, decider, smtp, queue, eml, pubkey, indexerRelays);
 
   log.info(
     'Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} '
-    'via ${relays.length} relay(s), SMTP smarthost $smtpHost',
+    'on ${inboxRelays.join(', ')}, SMTP smarthost $smtpHost',
   );
 
   // --- Subscribe to gift wraps (kind 1059) addressed to me ---
@@ -107,6 +137,9 @@ void main(List<String> arguments) async {
       pTags: [pubkey],
       since: DateTime.now().millisecondsSinceEpoch ~/ 1000 - maxAge.inSeconds,
     ),
+    explicitRelays: inboxRelays,
+    // DM relays commonly gate kind 1059 reads behind NIP-42 AUTH.
+    auth: AuthPolicy.allow(ndk.accounts.getLoggedAccount()!),
   );
 
   sub.stream.listen(
@@ -119,6 +152,7 @@ void main(List<String> arguments) async {
       queue: queue,
       eml: eml,
       recipientPubkey: pubkey,
+      indexerRelays: indexerRelays,
       maxAge: maxAge,
     ),
   );

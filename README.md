@@ -31,7 +31,7 @@ re-queued with backoff in a persistent queue, so retries survive a restart.
 ## Quick start (Docker)
 
 ```sh
-cp .env.example .env   # fill in NSEC, RELAYS, SMTP_*, ...
+cp .env.example .env   # fill in NSEC, SMTP_*, ...
 docker compose up -d
 ```
 
@@ -47,7 +47,7 @@ All configuration is read from `.env` (or the container environment). See
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `NSEC` | yes | | Bridge private key (`nsec1...` or hex). |
-| `RELAYS` | yes | | Comma-separated relay URLs. |
+| `INDEXER_RELAYS` | no | `wss://purplepag.es,wss://user.kindpag.es,wss://indexer.coracle.social` | Comma-separated indexer relays where NIP-65 relay lists (kind 10002) are read. Other lists are then read from each user's NIP-65 write relays: the bridge's kind 10050 DM relays (where gift wraps are read) and the Blossom server lists (kind 10063). The bridge exits if its key has no NIP-65 write relays or no DM relays. |
 | `SMTP_HOST` | yes | | SMTP smarthost; the bridge exits without it. |
 | `SMTP_PORT` | no | `587` | SMTP port. |
 | `SMTP_SECURE` | no | `false` | `true` for implicit TLS (e.g. 465); otherwise STARTTLS. |

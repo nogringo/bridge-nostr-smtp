@@ -8,6 +8,8 @@ import 'package:http/testing.dart';
 import 'package:ndk/ndk.dart';
 import 'package:test/test.dart';
 
+import 'support/test_relay.dart';
+
 final sender = 'a' * 64;
 final recipient = 'b' * 64;
 const server = 'https://blossom.example';
@@ -47,19 +49,39 @@ Nip01Event blossomRumor(EncryptedBlob blob, {String? key, String? nonce}) =>
       ],
     );
 
-/// An Ndk with no relays whose cache holds [recipient]'s Blossom server list.
-Future<Ndk> ndkWithServers(List<String> servers) async {
+/// Answers every REQ with EOSE, so lookups only see what the cache holds.
+late TestRelay relay;
+List<String> get indexers => [relay.url];
+
+/// An Ndk with no bootstrap relays whose cache holds [owner]'s Blossom server
+/// list (kind 10063) and, unless [withNip65] is false, a NIP-65 list (kind
+/// 10002) whose write relay is [relay].
+Future<Ndk> ndkWithServers(
+  List<String> servers, {
+  String? owner,
+  bool withNip65 = true,
+}) async {
+  final pubKey = owner ?? recipient;
   final ndk = Ndk.emptyBootstrapRelaysConfig();
-  await ndk.config.cache.saveEvent(
+  await ndk.config.cache.saveEvents([
+    if (withNip65)
+      Nip01Event(
+        pubKey: pubKey,
+        kind: 10002,
+        tags: [
+          ['r', relay.url, 'write'],
+        ],
+        content: '',
+      ),
     Nip01Event(
-      pubKey: recipient,
+      pubKey: pubKey,
       kind: 10063,
       tags: [
         for (final s in servers) ['server', s],
       ],
       content: '',
     ),
-  );
+  ]);
   return ndk;
 }
 
@@ -76,11 +98,14 @@ MockClient serving(Map<String, Uint8List> blobs, {int? declaredLength}) =>
     });
 
 void main() {
+  setUpAll(() async => relay = await TestRelay.start());
+  tearDownAll(() => relay.close());
+
   group('inline', () {
     test('returns the content when present', () async {
       final ndk = Ndk.emptyBootstrapRelaysConfig();
       expect(
-        await loadMime(ndk, rumor(content: mime), sender, recipient),
+        await loadMime(ndk, rumor(content: mime), sender, recipient, indexers),
         mime,
       );
     });
@@ -93,12 +118,12 @@ void main() {
           ['x', 'f' * 64],
         ],
       );
-      expect(await loadMime(ndk, r, sender, recipient), mime);
+      expect(await loadMime(ndk, r, sender, recipient, indexers), mime);
     });
 
     test('returns empty content when there is no x tag', () async {
       final ndk = Ndk.emptyBootstrapRelaysConfig();
-      expect(await loadMime(ndk, rumor(), sender, recipient), '');
+      expect(await loadMime(ndk, rumor(), sender, recipient, indexers), '');
     });
   });
 
@@ -116,7 +141,7 @@ void main() {
         ],
       );
       expect(
-        loadMime(ndk, r, sender, recipient),
+        loadMime(ndk, r, sender, recipient, indexers),
         throwsA(isA<PermanentMimeError>()),
       );
     });
@@ -124,17 +149,37 @@ void main() {
     test('downloads and decrypts the blob', () async {
       final ndk = await ndkWithServers(['$server/']);
       final result = await http.runWithClient(
-        () => loadMime(ndk, blossomRumor(blob), sender, recipient),
+        () => loadMime(ndk, blossomRumor(blob), sender, recipient, indexers),
         () => serving({'$server/${blob.hash}': blob.bytes}),
       );
       expect(result, mime);
+    });
+
+    test('reads the sender server list from its outbox', () async {
+      final ndk = await ndkWithServers([server], owner: sender);
+      final result = await http.runWithClient(
+        () => loadMime(ndk, blossomRumor(blob), sender, recipient, indexers),
+        () => serving({'$server/${blob.hash}': blob.bytes}),
+      );
+      expect(result, mime);
+    });
+
+    test('ignores a server list when its owner has no NIP-65', () async {
+      final ndk = await ndkWithServers([server], withNip65: false);
+      await expectLater(
+        http.runWithClient(
+          () => loadMime(ndk, blossomRumor(blob), sender, recipient, indexers),
+          () => serving({'$server/${blob.hash}': blob.bytes}),
+        ),
+        throwsA(allOf(isA<Exception>(), isNot(isA<PermanentMimeError>()))),
+      );
     });
 
     test('falls back to the next server when the first misses', () async {
       const other = 'https://other.example';
       final ndk = await ndkWithServers([server, other]);
       final result = await http.runWithClient(
-        () => loadMime(ndk, blossomRumor(blob), sender, recipient),
+        () => loadMime(ndk, blossomRumor(blob), sender, recipient, indexers),
         () => serving({'$other/${blob.hash}': blob.bytes}),
       );
       expect(result, mime);
@@ -144,7 +189,7 @@ void main() {
       final ndk = await ndkWithServers([server]);
       await expectLater(
         http.runWithClient(
-          () => loadMime(ndk, blossomRumor(blob), sender, recipient),
+          () => loadMime(ndk, blossomRumor(blob), sender, recipient, indexers),
           () => serving({}),
         ),
         throwsA(allOf(isA<Exception>(), isNot(isA<PermanentMimeError>()))),
@@ -161,6 +206,7 @@ void main() {
             blossomRumor(blob, key: other.key),
             sender,
             recipient,
+            indexers,
           ),
           () => serving({'$server/${blob.hash}': blob.bytes}),
         ),
@@ -172,7 +218,7 @@ void main() {
       final ndk = await ndkWithServers([server]);
       await expectLater(
         http.runWithClient(
-          () => loadMime(ndk, blossomRumor(blob), sender, recipient),
+          () => loadMime(ndk, blossomRumor(blob), sender, recipient, indexers),
           () => serving({
             '$server/${blob.hash}': blob.bytes,
           }, declaredLength: maxMimeBytes + 1),
@@ -188,7 +234,8 @@ void main() {
         final huge = Uint8List(maxMimeBytes + 1);
         await expectLater(
           http.runWithClient(
-            () => loadMime(ndk, blossomRumor(blob), sender, recipient),
+            () =>
+                loadMime(ndk, blossomRumor(blob), sender, recipient, indexers),
             () => MockClient(
               (request) async => request.method == 'HEAD'
                   ? http.Response('', 200)
