@@ -1,9 +1,8 @@
 import 'package:bridge_nostr_smtp/src/decision.dart';
 import 'package:bridge_nostr_smtp/src/delivery.dart';
-import 'package:bridge_nostr_smtp/src/dsn.dart';
 import 'package:bridge_nostr_smtp/src/eml_store.dart';
-import 'package:bridge_nostr_smtp/src/email_mime.dart';
 import 'package:bridge_nostr_smtp/src/logging.dart';
+import 'package:bridge_nostr_smtp/src/receipt.dart';
 import 'package:bridge_nostr_smtp/src/retry_queue.dart';
 import 'package:bridge_nostr_smtp/src/seen_store.dart';
 import 'package:bridge_nostr_smtp/src/smtp_sender.dart';
@@ -100,8 +99,8 @@ void main(List<String> arguments) async {
   );
 
   // --- Subscribe to gift wraps (kind 1059) addressed to me ---
-  // `since` lets relays drop the old backlog; the per-event check below also
-  // catches anything older over a long-running process.
+  // `since` lets relays drop the old backlog; the per-event check in
+  // handleGiftWrap also catches anything older over a long-running process.
   final sub = ndk.requests.subscription(
     filter: Filter(
       kinds: [1059],
@@ -110,67 +109,17 @@ void main(List<String> arguments) async {
     ),
   );
 
-  sub.stream.listen((event) async {
-    // Drop gift wraps older than the freshness window. created_at is readable
-    // without decrypting, so this is instant; no DSN since the email-id is only
-    // available after unwrapping.
-    final cutoff =
-        DateTime.now().millisecondsSinceEpoch ~/ 1000 - maxAge.inSeconds;
-    if (event.createdAt < cutoff) return;
-
-    // Skip gift wraps already handled (relay redelivery or a previous run).
-    if (!await seen.reserve(event.id)) return;
-
-    try {
-      final result = await ndk.giftWrap.fromGiftWrapWithInfo(giftWrap: event);
-      final rumor = result.rumor;
-      if (!emailKinds.contains(rumor.kind)) return;
-
-      // The authenticated author is the seal pubkey, not rumor.pubKey.
-      final sender = result.seal.pubKey;
-
-      // Bridge-bound emails only: they must carry SMTP routing. A rumor
-      // without it is a regular nostr DM, not for the bridge, so skip it
-      // before any ACK, Blossom fetch, or policy call.
-      if (rumor.getFirstTag('mail-from') == null ||
-          rumor.getTags('rcpt-to').isEmpty) {
-        return;
-      }
-
-      // ACK receipt before fetching the MIME (which may hit Blossom).
-      final emailId = rumor.getFirstTag('email-id');
-      log.info(
-        'email ${shortId(event.id)} received (kind ${rumor.kind}, '
-        'id ${emailId ?? 'none'}) from ${shortId(sender)} '
-        'to ${rumor.getTags('rcpt-to').join(', ')}',
-      );
-      if (emailId != null) {
-        await sendDsn(
-          ndk,
-          emailId: emailId,
-          senderPubkey: sender,
-          status: 'queued',
-          details: 'Email received by the bridge, queued for delivery',
-        );
-        log.fine('DSN queued sent for email-id $emailId');
-      }
-
-      await deliverEmail(
-        ndk: ndk,
-        decider: decider,
-        smtp: smtp,
-        queue: queue,
-        eml: eml,
-        eventId: event.id,
-        rumor: rumor,
-        sender: sender,
-        emailId: emailId,
-        recipientPubkey: pubkey,
-        attempt: 0,
-        hasEml: false,
-      );
-    } catch (e) {
-      log.warning('failed to handle gift wrap ${shortId(event.id)}', e);
-    }
-  });
+  sub.stream.listen(
+    (event) => handleGiftWrap(
+      event,
+      ndk: ndk,
+      seen: seen,
+      decider: decider,
+      smtp: smtp,
+      queue: queue,
+      eml: eml,
+      recipientPubkey: pubkey,
+      maxAge: maxAge,
+    ),
+  );
 }

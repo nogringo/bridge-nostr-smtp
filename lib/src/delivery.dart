@@ -87,7 +87,10 @@ Future<void> deliverEmail({
     try {
       mime = await loadMime(ndk, rumor, sender, recipientPubkey);
     } on PermanentMimeError catch (e) {
-      log.warning('email ${shortId(eventId)} dropped: content unrecoverable', e);
+      log.warning(
+        'email ${shortId(eventId)} dropped: content unrecoverable',
+        e,
+      );
       await _drop(queue, eml, eventId);
       await _notify(
         ndk,
@@ -115,7 +118,9 @@ Future<void> deliverEmail({
       return;
     }
     await eml.write(eventId, mime);
-    log.fine('email ${shortId(eventId)} content resolved (${mime.length} bytes)');
+    log.fine(
+      'email ${shortId(eventId)} content resolved (${mime.length} bytes)',
+    );
     // Resolved: switch to phase B with a fresh attempt counter.
     attempt = 0;
   } else {
