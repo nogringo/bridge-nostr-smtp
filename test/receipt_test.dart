@@ -54,6 +54,7 @@ void main() {
     queue: bridge.queue,
     eml: bridge.eml,
     recipientPubkey: bridge.pubkey,
+    inboxRelays: [bridge.relay.url],
     indexerRelays: [bridge.relay.url],
     maxAge: maxAge,
   );
@@ -62,6 +63,7 @@ void main() {
     expect(bridge.decider.senders, isEmpty);
     expect(bridge.smtp.attempts, isEmpty);
     expect(bridge.dsnEvents, isEmpty);
+    expect(bridge.deletedWraps, isEmpty);
   }
 
   test('acknowledges then delivers an email', () async {

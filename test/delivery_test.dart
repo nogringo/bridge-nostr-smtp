@@ -75,6 +75,7 @@ void main() {
     sender: sender.publicKey,
     emailId: emailId,
     recipientPubkey: bridge.pubkey,
+    inboxRelays: [bridge.relay.url],
     indexerRelays: [bridge.relay.url],
     attempt: attempt,
     hasEml: hasEml,
@@ -87,6 +88,7 @@ void main() {
   Future<void> expectForgotten() async {
     expect(await bridge.queue.due(1 << 40), isEmpty);
     expect(await bridge.eml.read('wrap'), isNull);
+    expect(bridge.deletedWraps, ['wrap']);
   }
 
   /// Asserts the email is queued exactly once, due after [delay].
@@ -110,6 +112,7 @@ void main() {
         nowSeconds() + delay.inSeconds,
       ),
     );
+    expect(bridge.deletedWraps, isEmpty);
   }
 
   group('success', () {

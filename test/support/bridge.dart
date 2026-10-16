@@ -118,6 +118,12 @@ class Bridge {
   List<Map<String, dynamic>> get dsnEvents =>
       relay.events.where((e) => e['kind'] == 7679).toList();
 
+  /// The gift wrap ids targeted by the deletions published so far.
+  List<String> get deletedWraps => [
+    for (final e in relay.events.where((e) => e['kind'] == 5))
+      tagValue(e, 'e')!,
+  ];
+
   /// The decrypted payloads of the DSNs published so far, readable by
   /// [sender].
   Future<List<Map<String, dynamic>>> dsns(KeyPair sender) async {

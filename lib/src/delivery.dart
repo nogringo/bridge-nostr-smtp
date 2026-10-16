@@ -4,6 +4,7 @@ import 'package:enough_mail_plus/enough_mail.dart';
 import 'package:ndk/ndk.dart';
 
 import 'decision.dart';
+import 'deletion.dart';
 import 'dsn.dart';
 import 'eml_store.dart';
 import 'email_mime.dart';
@@ -23,6 +24,7 @@ void startRetryLoop(
   RetryQueue queue,
   EmlStore eml,
   String recipientPubkey,
+  List<String> inboxRelays,
   List<String> indexerRelays,
 ) {
   bool draining = false;
@@ -45,6 +47,7 @@ void startRetryLoop(
           sender: pending.sender,
           emailId: pending.emailId,
           recipientPubkey: recipientPubkey,
+          inboxRelays: inboxRelays,
           indexerRelays: indexerRelays,
           attempt: pending.attempt,
           hasEml: pending.hasEml,
@@ -80,6 +83,7 @@ Future<void> deliverEmail({
   required String sender,
   required String? emailId,
   required String recipientPubkey,
+  required List<String> inboxRelays,
   required List<String> indexerRelays,
   required int attempt,
   required bool hasEml,
@@ -94,7 +98,7 @@ Future<void> deliverEmail({
         'email ${shortId(eventId)} dropped: content unrecoverable',
         e,
       );
-      await _drop(queue, eml, eventId);
+      await _drop(ndk, queue, eml, eventId, inboxRelays);
       await _notify(
         ndk,
         emailId,
@@ -108,6 +112,7 @@ Future<void> deliverEmail({
         ndk,
         queue,
         eml,
+        inboxRelays,
         eventId,
         rumor,
         sender,
@@ -134,6 +139,7 @@ Future<void> deliverEmail({
         ndk,
         queue,
         eml,
+        inboxRelays,
         eventId,
         rumor,
         sender,
@@ -161,7 +167,7 @@ Future<void> deliverEmail({
     );
   } on DecisionDenied catch (e) {
     log.info('email ${shortId(eventId)} rejected by policy', e);
-    await _drop(queue, eml, eventId);
+    await _drop(ndk, queue, eml, eventId, inboxRelays);
     await _notify(ndk, emailId, sender, 'failed', 'Rejected by policy: $e');
     return;
   } on DecisionError catch (e) {
@@ -169,6 +175,7 @@ Future<void> deliverEmail({
       ndk,
       queue,
       eml,
+      inboxRelays,
       eventId,
       rumor,
       sender,
@@ -194,7 +201,7 @@ Future<void> deliverEmail({
     log.info(
       'email ${shortId(eventId)} delivered to ${recipients.join(', ')}: $info',
     );
-    await _drop(queue, eml, eventId);
+    await _drop(ndk, queue, eml, eventId, inboxRelays);
     await _notify(
       ndk,
       emailId,
@@ -206,7 +213,7 @@ Future<void> deliverEmail({
     );
   } on SmtpPermanentError catch (e) {
     log.warning('email ${shortId(eventId)} failed: SMTP rejected', e);
-    await _drop(queue, eml, eventId);
+    await _drop(ndk, queue, eml, eventId, inboxRelays);
     await _notify(
       ndk,
       emailId,
@@ -221,6 +228,7 @@ Future<void> deliverEmail({
       ndk,
       queue,
       eml,
+      inboxRelays,
       eventId,
       rumor,
       sender,
@@ -234,10 +242,22 @@ Future<void> deliverEmail({
   }
 }
 
-/// Forget an email entirely (delivered or permanently failed).
-Future<void> _drop(RetryQueue queue, EmlStore eml, String eventId) async {
+/// Forget an email entirely (delivered or permanently failed), including its
+/// gift wrap on the inbox relays.
+Future<void> _drop(
+  Ndk ndk,
+  RetryQueue queue,
+  EmlStore eml,
+  String eventId,
+  List<String> inboxRelays,
+) async {
   await queue.remove(eventId);
   await eml.remove(eventId);
+  try {
+    await deleteGiftWrap(ndk, eventId, inboxRelays);
+  } catch (e) {
+    log.warning('failed to delete gift wrap ${shortId(eventId)}', e);
+  }
 }
 
 /// Re-queue the email for a later attempt with [delays], or fail it once that
@@ -246,6 +266,7 @@ Future<void> _scheduleRetry(
   Ndk ndk,
   RetryQueue queue,
   EmlStore eml,
+  List<String> inboxRelays,
   String eventId,
   Nip01Event rumor,
   String sender,
@@ -261,7 +282,7 @@ Future<void> _scheduleRetry(
       'email ${shortId(eventId)} gave up after $attempt attempts ($reason)',
       error,
     );
-    await _drop(queue, eml, eventId);
+    await _drop(ndk, queue, eml, eventId, inboxRelays);
     await _notify(ndk, emailId, sender, 'failed', '$reason, gave up: $error');
     return;
   }

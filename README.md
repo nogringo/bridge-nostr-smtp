@@ -24,6 +24,9 @@ For each incoming gift wrap:
 5. **Decide** (optional): ask `DECISION_URL` whether the email may be sent
    (see [docs/DecisionProtocol.md](docs/DecisionProtocol.md)).
 6. **Deliver** over the SMTP smarthost and send a `delivered` / `failed` DSN.
+7. **Clean up**: once an email is delivered or permanently failed, drop its
+   `.eml` and ask the DM relays to delete its gift wrap (a kind 5 signed by the
+   bridge key, which NIP-59 relays honor for the wrap's `p` tag).
 
 Temporary failures (blob not available yet, policy endpoint down, SMTP 4xx) are
 re-queued with backoff in a persistent queue, so retries survive a restart.

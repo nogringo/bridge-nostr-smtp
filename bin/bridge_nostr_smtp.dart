@@ -121,7 +121,16 @@ void main(List<String> arguments) async {
   );
 
   // --- Drain due retries periodically (resumes after a restart) ---
-  startRetryLoop(ndk, decider, smtp, queue, eml, pubkey, indexerRelays);
+  startRetryLoop(
+    ndk,
+    decider,
+    smtp,
+    queue,
+    eml,
+    pubkey,
+    inboxRelays,
+    indexerRelays,
+  );
 
   log.info(
     'Listening for gift wraps for ${Nip19.encodePubKey(pubkey)} '
@@ -152,6 +161,7 @@ void main(List<String> arguments) async {
       queue: queue,
       eml: eml,
       recipientPubkey: pubkey,
+      inboxRelays: inboxRelays,
       indexerRelays: indexerRelays,
       maxAge: maxAge,
     ),

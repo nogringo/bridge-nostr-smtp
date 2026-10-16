@@ -21,6 +21,7 @@ Future<void> handleGiftWrap(
   required RetryQueue queue,
   required EmlStore eml,
   required String recipientPubkey,
+  required List<String> inboxRelays,
   required List<String> indexerRelays,
   required Duration maxAge,
 }) async {
@@ -79,6 +80,7 @@ Future<void> handleGiftWrap(
       sender: sender,
       emailId: emailId,
       recipientPubkey: recipientPubkey,
+      inboxRelays: inboxRelays,
       indexerRelays: indexerRelays,
       attempt: 0,
       hasEml: false,
