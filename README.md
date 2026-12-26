@@ -1,5 +1,8 @@
 # bridge-nostr-smtp
 
+> [!IMPORTANT]
+> This project is no longer maintained. It is replaced by [nostr-mail-server](https://github.com/nogringo/nostr-mail-server), a single server that receives and sends email for your domains over Nostr. To run your own, follow the [self-hosting guide](https://nostrmail.org/self-host/).
+
 A bridge that delivers [nostr-mail](https://github.com/nogringo/nostr-mail)
 emails to the legacy email world over SMTP.
 
